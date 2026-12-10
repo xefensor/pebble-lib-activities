@@ -17,7 +17,12 @@ src/js owns injected publisher/provider/consumer helpers; include and src/c own 
 
 ## Host lifecycle and evidence
 
-Publishers and consuming hosts inject their storage, clocks, transport and SDK callbacks. Native owners retain alarm/state authority; publication receipts do not establish disk flush or alarm acceptance. Preserve source/run identity and original observation/validity across reconnects. The library owns no app settings page or UI controller. Keep portable, packaged-host, emulator and physical-device evidence distinct.
+Publishers and consuming hosts inject their storage, clocks, transport and SDK callbacks. Native owners retain alarm/state authority; publication receipts do not establish disk flush or alarm acceptance. Preserve source/run identity and original observation/validity across reconnects. Availability expiry and independently expiring supporting data notify host readers
+even when existing native packet deadlines make a new ACT delivery unnecessary.
+Apply new host policy on both configure and refresh, clearing disabled activities
+or removing denied providers before discovery can settle. Same-session refresh
+must not replay a now-denied private preview.
+The library owns no app settings page or UI controller. Keep portable, packaged-host, emulator and physical-device evidence distinct.
 
 ## Dependencies, identities and licences
 

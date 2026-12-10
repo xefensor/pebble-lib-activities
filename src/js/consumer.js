@@ -157,15 +157,28 @@ module.exports=function createActivities(options) {
       });
     return changed||before!==group.cards.length;
   }
-  function expire(){
-    var t=seconds(), changed=false;
+  function expire(scheduledAt){
+    var t=seconds(), changed=false, hostChanged=false;
     Object.keys(groups).forEach(function(provider){
       var group=groups[provider],before=group.cards.length;
       group.cards=group.cards.filter(function(card){return card.validUntil>t&&(nativeFormat<2||card.main.validUntil>t);});
-      if(group.expiresAt!==null && group.expiresAt<=t){group.expiresAt=null;group.error='SOURCE_EXPIRED';if(uncertain(group)){changed=true;}}
+      if(group.expiresAt!==null && group.expiresAt<=t){
+        group.expiresAt=null;
+        if(!group.error){group.error='SOURCE_EXPIRED';hostChanged=true;}
+        if(uncertain(group)){changed=true;}
+      }
       if(before!==group.cards.length){changed=true;}
+      if(nativeFormat>=2&&group.cards.some(function(card){
+        return card.support&&card.support.validUntil>=scheduledAt&&card.support.validUntil<=t&&visible(card,t);
+      })){hostChanged=true;}
     });
-    if(changed){publish();}else{scheduleExpiry();}
+    if(changed){publish();}
+    else{
+      scheduleExpiry();
+      // The ACT packet already carries each datum's expiry, but hosts that
+      // read status/catalogue (Dashboard) need a signal at these boundaries.
+      if(hostChanged){notify();}
+    }
   }
   function scheduleExpiry(){
     if(stopped||!connected||!enabled){if(expiryTimer!==null){cancel(expiryTimer);}expiryTimer=null;expiryAt=Infinity;return;}
@@ -174,7 +187,7 @@ module.exports=function createActivities(options) {
     if(expiryTimer!==null&&expiryAt===end){return;}
     if(expiryTimer!==null){cancel(expiryTimer);expiryTimer=null;}
     expiryAt=end;
-    if(end!==Infinity){expiryTimer=later(function(){expiryTimer=null;expiryAt=Infinity;expire();},Math.max(1,end*1000-now()));}
+    if(end!==Infinity){expiryTimer=later(function(){expiryTimer=null;expiryAt=Infinity;expire(end);},Math.max(1,end*1000-now()));}
   }
   function receive(group,envelope,rebound){
     if(!envelope || envelope.pluginUuid!==group.provider || !Array.isArray(envelope.instances) || envelope.instances.length>(group.item===summary.ITEM?17:wire.LIMITS.instances)){group.cards=[];group.error='INVALID_SOURCE';publish();return;}
@@ -300,18 +313,31 @@ module.exports=function createActivities(options) {
     if(discoveryTimer!==null){cancel(discoveryTimer);}
     discoveryTimer=later(function(){discoveryTimer=null;discover(false);},60000);
   }
-  function configure(){
-    if(stopped){return;}
-    var next=readSettings(),previous=enabled;currentSettings=next;enabled=isEnabled(next);
-    if(!enabled){invalidateDelivery();Object.keys(groups).forEach(cleanGroup);lastSignature='';if(expiryTimer!==null){cancel(expiryTimer);expiryTimer=null;}if(discoveryTimer!==null){cancel(discoveryTimer);discoveryTimer=null;}
-      if(previous && connected && session && typeof send==='function'){sequence=sequence===wire.MAX_EPOCH?1:sequence+1;var payload={};payload[key('ACTIVITY_DATA')]=codec.encode([],{session:session,revision:sequence,sentAt:seconds()});try{send(payload,function(){},function(){});}catch(ignored){}}
-      notify();return;
-    }
+  function applyPolicy(next){
+    var previous=enabled;currentSettings=next;enabled=isEnabled(next);
+    if(enabled){return true;}
+    invalidateDelivery();Object.keys(groups).forEach(cleanGroup);lastSignature='';
+    if(expiryTimer!==null){cancel(expiryTimer);expiryTimer=null;}
+    if(discoveryTimer!==null){cancel(discoveryTimer);discoveryTimer=null;}
+    if(previous && connected && session && typeof send==='function'){sequence=sequence===wire.MAX_EPOCH?1:sequence+1;var payload={};payload[key('ACTIVITY_DATA')]=codec.encode([],{session:session,revision:sequence,sentAt:seconds()});try{send(payload,function(){},function(){});}catch(ignored){}}
+    notify();return false;
+  }
+  function removeBlockedProviders(){
     // Apply known policy immediately: asynchronous discovery may be slow or
     // never settle, and cannot be the boundary for withdrawing private data.
     var removed=false;
     Object.keys(groups).forEach(function(provider){if(!allowed(provider)){cleanGroup(provider);removed=true;}});
-    if(removed){publish();}
+    return removed;
+  }
+  function configure(projectNow){
+    if(stopped||!applyPolicy(readSettings())){return;}
+    // Reorder/filter the existing view under the new policy, without waiting
+    // for discovery or forcing an unchanged payload through the watch queue.
+    if(removeBlockedProviders()||projectNow===true){
+      // A settings action can recover a view whose automatic retries ran
+      // out. A healthy, acknowledged identical view remains silent.
+      publish(projectNow===true&&failureCount>=3);
+    }
     discover(false);
   }
   function refresh(rebaseline,token){
@@ -319,9 +345,11 @@ module.exports=function createActivities(options) {
     if(typeof rebaseline==='number'){token=rebaseline;rebaseline=true;}
     if(wire.integer(token,2,wire.MAX_EPOCH) && token!==session){invalidateDelivery();session=token;sequence=0;lastSignature='';failureCount=0;}
     else if(rebaseline && !token){bootRequested=false;bootAttempts=0;}failureCount=0;
-    currentSettings=readSettings();enabled=isEnabled(currentSettings);
-    if(!enabled){configure();return;}
-    discover(true);publish(true);
+    if(!applyPolicy(readSettings())){return;}
+    var withdrawn=removeBlockedProviders();
+    if(withdrawn){publish(true);}
+    discover(true);
+    if(!withdrawn){publish(true);}
   }
   function connectionChanged(value,token){
     if(stopped || typeof value!=='boolean'){return;}

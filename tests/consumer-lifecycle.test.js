@@ -2,22 +2,25 @@
 
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const api=require('../src/js');
+const api=require('../host');
 const P='01234567-89ab-cdef-0123-456789abcdef',NOW=1700000000;
 
 function fixture(extra={}){
   let time=NOW*1000,settings={},next=0;
   const subscriptions=[],sends=[],timers=new Map(),work={later:0,cancel:0};
+  let settingsReads=0;
   const pebble={enumeratePlugins:()=>[{uuid:P,sources:[{category:'activity',items:['summary'],properties:api.summary.SOURCE_PROPERTIES}]}],
     subscribeToSource:request=>{const sub={request,closed:false};subscriptions.push(sub);return {unsubscribe(){sub.closed=true;}};}};
   const consumer=api.createActivities(Object.assign({nativeFormat:3,
     pebble,
-    getSettings:()=>settings,now:()=>time,
+    getSettings:()=>{settingsReads++;return settings;},now:()=>time,
     later:(fn,delay)=>{const id=++next;work.later++;timers.set(id,{fn,at:time+delay});return id;},
     cancelLater:id=>{work.cancel++;timers.delete(id);},
     send:(payload,ok,fail)=>sends.push({payload,ok,fail})
   },extra));
   return {consumer,pebble,subscriptions,sends,timers,work,
+    get settingsReads(){return settingsReads;},
+    settings(value){settings=value;},
     configure(value){settings=value;consumer.configure();},
     data(envelope){subscriptions.at(-1).request.onData(envelope);},
     advance(ms){const end=time+ms;let count=0;for(;;){
@@ -73,6 +76,41 @@ test('provider disable withdraws private data before deferred discovery settles 
   resolve([{uuid:P,sources:[{category:'activity',items:['summary'],properties:api.summary.SOURCE_PROPERTIES}]}]);
   await Promise.resolve();
   assert.equal(f.subscriptions.length,1);assert.equal(f.consumer.view().cards.length,0);
+});
+
+test('same-session refresh clears an activity when activities are newly disabled',()=>{
+  for(const policy of [{enabled:false},{showActivities:false}]){
+    const f=fixture();f.consumer.refresh(true,42);
+    const envelope=source();envelope.instances[1].properties.private.boolean.value=true;
+    f.data(envelope);assert.equal(f.consumer.view().cards.length,1);
+    const original=f.subscriptions[0],before=f.sends.length,reads=f.settingsReads;
+    f.settings(policy);f.consumer.refresh(true,42);
+    assert.equal(f.settingsReads,reads+1,'read the policy exactly once');
+    assert.equal(original.closed,true);assert.equal(f.consumer.view(),null);
+    const [clear]=f.sends.slice(before);
+    assert.equal(f.sends.length,before+1);
+    const bytes=clear.payload.ACTIVITY_DATA;
+    assert.equal(bytes[5],0);assert.equal(Buffer.from(bytes).readUInt32LE(12),42);
+    original.request.onData(envelope);f.consumer.refresh(true,42);
+    assert.equal(f.sends.length,before+1,'disabled retries and closed callbacks must be inert');
+  }
+});
+
+test('same-session refresh withdraws newly denied providers before deferred discovery and never republishes them',async()=>{
+  for(const policy of [{disabledProviders:[P]},{providers:[]}]){
+    const f=fixture();f.consumer.refresh(true,42);
+    const envelope=source();envelope.instances[1].properties.private.boolean.value=true;
+    f.data(envelope);assert.equal(f.consumer.view().cards.length,1);
+    const original=f.subscriptions[0],before=f.sends.length;
+    const plugins=f.pebble.enumeratePlugins();let resolve;
+    f.pebble.enumeratePlugins=()=>new Promise(done=>{resolve=done;});
+    f.settings(policy);f.consumer.refresh(true,42);
+    assert.equal(original.closed,true);assert.equal(f.consumer.view().cards.length,0);
+    assert.deepEqual(f.sends.slice(before).map(s=>s.payload.ACTIVITY_DATA[5]),[0]);
+    original.request.onData(envelope);resolve(plugins);await Promise.resolve();
+    assert.equal(f.subscriptions.length,1);assert.equal(f.consumer.catalogue().length,0);
+    assert.equal(f.sends.length,before+1,'settling discovery must not replay the withdrawal');
+  }
 });
 
 test('disabling during bootstrap permits a fresh request after re-enabling',()=>{
@@ -234,4 +272,84 @@ test('discovery and configuration never bypass an unacknowledged incarnation cle
   f.configure({});f.advance(60000);
   assert.equal(f.subscriptions.length,1,'waiting reset was rebound before its native clear');
   barrier.ok();assert.equal(f.subscriptions.length,2);
+});
+
+test('empty source expiry notifies status listeners exactly once without an identical ACT frame',()=>{
+  let updates=0,projections=0;
+  const f=fixture({onChanged(){updates++;},select(cards){projections++;return cards;}});
+  f.consumer.refresh(true,42);
+  const empty=source();empty.instances=empty.instances.slice(0,1);
+  empty.instances[0].properties.activity_count.numericValue.value=0;
+  f.data(empty);
+  assert.equal(f.consumer.status().ready,true);
+  const before=updates,sends=f.sends.length,selects=projections;
+  f.advance(29999);assert.equal(updates,before);
+  f.advance(1);
+  assert.equal(f.consumer.status().ready,false);
+  assert.equal(f.consumer.status().error,'SOURCE_EXPIRED');
+  assert.equal(updates,before+1);
+  f.advance(5000);assert.equal(updates,before+1);
+  assert.equal(f.sends.length,sends);
+  assert.equal(projections,selects,'status changes alone do not recompute the native projection');
+});
+
+test('legacy supplemental datum expiry notifies the host while the primary keeps its original owner validity',()=>{
+  let updates=0;
+  const f=fixture({onChanged(){updates++;}});
+  f.pebble.enumeratePlugins=()=>[{uuid:P,sources:[{category:'activity',items:['card'],properties:api.view.SOURCE_PROPERTIES}]}];
+  f.consumer.refresh(true,42);
+  const instance=api.view.toSourceInstance({provider:P,id:'support',revision:3,observedAt:NOW,validUntil:NOW+60,
+    kind:'activity',state:'active',private:false,main:{type:'text',label:'Status',text:'Working'},
+    support:{type:'text',label:'Detail',text:'Temporarily available',validUntil:NOW+3}}, {});
+  assert.ok(instance);
+  f.data({pluginUuid:P,instances:[instance]});
+  const original=f.consumer.catalogue()[0],before=updates,sends=f.sends.length;
+  assert.equal(original.support.validUntil,NOW+3);
+  f.advance(2999);assert.equal(updates,before);
+  f.advance(1);assert.equal(updates,before+1);
+  assert.deepEqual(f.consumer.catalogue()[0],original,'independent expiry is not a new owner revision');
+  assert.equal(f.sends.length,sends,'watch uses the datum deadline in its previous received packet');
+  f.advance(10000);assert.equal(updates,before+1);
+});
+
+
+test('an old lease deadline cannot replace a more recent explicit source error',()=>{
+  let updates=0;
+  const f=fixture({onChanged(){updates++;}});
+  f.consumer.refresh(true,42);f.data(source());
+  f.subscriptions[0].request.onError({code:'PERMISSION_DENIED'});
+  const before=updates,sends=f.sends.length;
+  f.advance(30000);
+  assert.equal(f.consumer.status().error,'PERMISSION_DENIED');
+  assert.equal(updates,before);
+  assert.equal(f.sends.length,sends);
+});
+
+test('host policy and local order settle together without forcing an unchanged watch frame',async()=>{
+  let reversed=false;
+  const f=fixture({select:cards=>reversed?cards.slice().reverse():cards});
+  f.consumer.refresh(true,42);
+  const a=source(),record=api.summary.standard('two',{headline:api.summary.countdown({deadline:NOW+650})});
+  a.instances[0].properties.activity_count.numericValue.value=2;
+  a.instances.push(api.summary.toSourceInstance({provider:P,record,revision:5,observedAt:NOW,validUntil:NOW+660,private:false},{}));
+  f.data(a);
+  assert.deepEqual(f.consumer.view().cards.map(c=>c.id),['one','two']);
+  const sends=f.sends.length,plugins=f.pebble.enumeratePlugins();let finish;
+  f.pebble.enumeratePlugins=()=>new Promise(resolve=>{finish=resolve;});
+  f.consumer.configure(true);
+  assert.equal(f.sends.length,sends,'presentation-only Save must not resend identical activities');
+  reversed=true;f.consumer.configure(true);
+  assert.deepEqual(f.consumer.view().cards.map(c=>c.id),['two','one'],'new order is visible before discovery completes');
+  assert.equal(f.sends.length,sends+1);
+  finish(plugins);await Promise.resolve();
+  assert.equal(f.sends.length,sends+1,'matching catalogue does not replay the update');
+});
+
+test('explicit settings recovery can resend after transport retries are exhausted',()=>{
+  const f=fixture();f.consumer.refresh(true,42);f.data(source());let count=f.sends.length;
+  for(let i=0;i<3;i++){f.sends.at(-1).fail({code:'TIMEOUT'});f.advance(2000);}
+  assert.equal(f.sends.length,count+2,'bounded automatic retries');
+  f.consumer.configure(true);assert.equal(f.sends.length,count+3,'explicit recovery resends identical data');
+  f.sends.at(-1).ok();f.consumer.configure(true);
+  assert.equal(f.sends.length,count+3,'healthy identical frame stays silent');
 });

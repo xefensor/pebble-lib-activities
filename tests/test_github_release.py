@@ -360,6 +360,22 @@ class ReleaseTests(unittest.TestCase):
                         assets,
                     )
 
+    def test_versioned_sdk_asset_does_not_depend_on_historical_root_sdk(self):
+        sdk_path='releases/fixture-1.2.3-sdk.zip'
+        config=dict(self.config,sdk_archive=sdk_path)
+        assets={sdk_path:(self.root/'dist.zip').read_bytes(),
+                'releases/fixture-1.2.3.tgz':(self.root/'releases/fixture-1.2.3.tgz').read_bytes()}
+        self.write(sdk_path, assets[sdk_path])
+        self.write("dist.zip", b"historical SDK remains independent")
+        commit = self.commit()
+        release.validate_artifacts(self.root, config, commit, self.package, assets)
+        self.assertEqual((self.root / "dist.zip").read_bytes(), b"historical SDK remains independent")
+        with self.assertRaisesRegex(ValueError, "Library tarball contains another SDK package"):
+            release.validate_artifacts(
+                self.root, config, commit, self.package,
+                {**assets, sdk_path: b"incorrect versioned SDK"},
+            )
+
     def test_package_rejects_stale_exported_header(self):
         with tarfile.open(self.root / "releases/fixture-1.2.3.tgz") as archive:
             files = {

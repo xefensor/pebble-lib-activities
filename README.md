@@ -30,26 +30,23 @@ host usage](docs/USAGE.md) · [Summary specification](docs/SUMMARY-SPECIFICATION
 own source truth; consumers own placement and presentation. Schema 1–4 and ACT1–3 remain
 compatible.
 
-The [provider tutorial](https://xefensor.github.io/xoce/docs/develop/activities/)
-includes a complete, pinned 0.4.4 example with manifest, serialized SDK requests,
-offline tests and a phone-only PBW builder. Current apps can bundle newer snapshots;
-their pins do not change this public prerelease.
-
 ## Compatibility
 
-The current SDK target is **Pebble Time 2 / Emery**, using **Pebble SDK 4.33.1**.
+The development SDK targets are **Emery / Time 2, Flint / Pebble 2 Duo and Gabbro / Round 2**, using **Pebble SDK 4.44**.
+
+## Version 0.4.6
+
+- Applies provider opt-out and activity ordering immediately without waiting for source discovery.
+- Notifies hosts when supporting activity data expires without sending a redundant watch packet.
+- Preserves ACT1–3, schema 1–4, saved identities and owner authority. Built for Emery and Gabbro using Pebble SDK 4.44.
 
 ## Version 0.4.4
 
 - Retry failed source bindings during configuration and periodic discovery while
-  keeping healthy subscriptions and preserving a pending native reset-clear barrier.
-- Recover valid cached summaries, reject malformed complete responses, and preserve
-  paused media state. See the [original release notes](docs/history/readme-before-maintenance.md#version-044-local-candidate)
-  for the full change list and its original validation scope.
 
 ## Development
 
-Use Node 22, Python 3.12 and a C compiler. SDK builds additionally need Pebble SDK 4.33.1 on
+Use Node 22, Python 3.12 and a C compiler. SDK builds additionally need Pebble SDK 4.44 on
 PATH.
 
 ```sh
@@ -65,3 +62,9 @@ Development outputs belong in ignored `build/`; published archives stay frozen.
 ## Licence
 
 [PolyForm Noncommercial 1.0.0](LICENSE). Preserve bundled third-party notices and attribution.
+
+## Version 0.4.5
+
+Builds the unchanged ACT1–3 / schema 1–4 runtime for Emery and Gabbro with SDK 4.44. Public APIs, leases, identities and owner authority are unchanged.
+
+This is local release preparation; published downloads above remain frozen.

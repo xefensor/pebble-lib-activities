@@ -1,0 +1,2 @@
+741d569316f1010260b8cbe4df99396bffecd21af7eb2f2e689dc224c4273b63  pebble-activities-0.4.6-sdk.zip
+ec843d9ab47f582d4195e523fa490f454c78d35fa046264f8dc8b92e71a02d61  pebble-activities-0.4.6.tgz
