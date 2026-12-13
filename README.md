@@ -4,11 +4,11 @@ An embedded library and provider convention for semantic ongoing activities on s
 
 ## Download
 
-[Version 0.4.4](https://github.com/xefensor/pebble-lib-activities/releases/tag/v0.4.4) is a development prerelease.
+[Version 0.4.6](https://github.com/xefensor/pebble-lib-activities/releases/tag/v0.4.6) is the current standalone prerelease.
 
-[package](https://github.com/xefensor/pebble-lib-activities/releases/download/v0.4.4/pebble-activities-0.4.4.tgz),
-[SDK archive](https://github.com/xefensor/pebble-lib-activities/releases/download/v0.4.4/dist.zip), and
-[checksums](https://github.com/xefensor/pebble-lib-activities/releases/download/v0.4.4/SHA256SUMS.txt).
+[Package](https://github.com/xefensor/pebble-lib-activities/releases/download/v0.4.6/pebble-activities-0.4.6.tgz) (includes the SDK archive) · [checksums](https://github.com/xefensor/pebble-lib-activities/releases/download/v0.4.6/SHA256SUMS.txt).
+
+**Pebble Store apps pin an exact archive.** For example, [`pebble-activities-0.4.6-dev.4.tgz`](https://github.com/xefensor/pebble-app-timer/blob/main/vendor/pebble-activities-0.4.6-dev.4.tgz) is the archived package used by the current Store builds that bundle this library. SHA-256: `f7bc58a05fa34f46b011e6630472db723644ff9182b47a8aecd4c143b6923dd2`. Do not substitute the standalone release when reproducing a Store build.
 
 Package name: `pebble-activities`. This library is bundled by a host app; it is not installed on
 the watch separately.
@@ -16,7 +16,7 @@ the watch separately.
 Download the package into your project’s `vendor/` directory, then pin it locally:
 
 ```sh
-npm install --save-exact ./vendor/pebble-activities-0.4.4.tgz
+npm install --save-exact ./vendor/pebble-activities-0.4.6.tgz
 ```
 
 Commit the lockfile and upstream checksum/provenance record. Consumer upgrades are independent.
